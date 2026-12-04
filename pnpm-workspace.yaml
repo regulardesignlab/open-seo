@@ -1,5 +1,22 @@
 minimumReleaseAge: 11520
 minimumReleaseAgeExclude:
+  # Regular's deploy (December 2026): security releases newer than the window,
+  # needed to clear current advisories. Remove once they age past it.
+  - "seroval"
+  - "seroval-plugins"
+  - "proxy-addr"
+  - "minimatch"
+  - "isomorphic-git"
+  - "cross-spawn"
+  - "ws"
+  - "smol-toml"
+  - "hono"
+  - "@hono/node-server"
+  - "body-parser"
+  - "qs"
+  - "ip-address"
+  - "dompurify"
+  - "fast-xml-parser"
   # TEMPORARY (remove after 2026-11-28): disposable-email-domains-js 2.3.0,
   # published 2026-11-20, carries the current list of throwaway mail domains
   # that hosted sign-up refuses; the newest release old enough is from
@@ -81,13 +98,13 @@ overrides:
   # GHSA-737v-mqg7-c878 — waiting on better-auth
   defu: "^6.1.5"
   # GHSA-p98j-92pf-mc4p plus earlier XSS advisories — waiting on posthog-js
-  dompurify: "^3.4.16"
+  dompurify: "^3.4.17"
   # GHSA-v2hh-gcrm-f6hx, GHSA-7p8r-x3mc-p8w7, GHSA-4c8g-83qw-93j6 — waiting on @modelcontextprotocol/sdk
-  fast-uri: "^3.1.6"
+  fast-uri: "^3.1.9"
   # 9 advisories incl. GHSA-88fw-hqm2-52qc (CORS) — waiting on @modelcontextprotocol/sdk
-  hono: "^4.13.5"
+  hono: "^4.13.11"
   # GHSA-mwp4-54f8-5fhr plus September 2026 subnet/classification fixes
-  ip-address: "^10.7.1"
+  ip-address: "^10.7.4"
   # GHSA-5p4m-2wfm-xmqj — waiting on @tanstack/start-plugin-core
   js-yaml: "^4.3.2"
   # GHSA-v6wh-96g9-6wx3 — waiting on @tanstack/devtools-vite
@@ -95,11 +112,11 @@ overrides:
   # GHSA-qx2v-qp2m-jg93, GHSA-r28c-9q8g-f849 — waiting on vite
   postcss: "^8.5.23"
   # GHSA-q8mj-m7cp-5q26 — waiting on @modelcontextprotocol/sdk
-  qs: "^6.16.0"
+  qs: "^6.16.1"
   # GHSA-w7jw-789q-3m8p — waiting on @tanstack/devtools-vite
   shell-quote: "^1.8.4"
   # GHSA-v3rj-xjv7-4jmq — waiting on knip
-  smol-toml: "^1.7.1"
+  smol-toml: "^1.9.0"
   # September 2026 TLS/cache/DoS fixes plus earlier advisories — cheerio/miniflare (undici 8 is fine)
   "undici@7": "^7.29.1"
   # GHSA-67mh-4wv8-2f99 — update drizzle-kit's legacy loader instead of ignoring it.
@@ -108,8 +125,9 @@ overrides:
   "miniflare>sharp": "^0.35.5"
   # September 2026 advisories: keep these fixes within each supported major.
   "@ai-sdk/provider-utils@4": "^4.0.33"
-  "@hono/node-server@1": "^1.19.15"
-  "body-parser@2": "^2.3.0"
+  "@hono/node-server@1": "^1.19.18"
+  "@hono/node-server@2": "^2.1.3"
+  "body-parser@2": "^2.4.0"
   browserslist: "^4.28.7"
   baseline-browser-mapping: "^2.11.0"
   # autumn-js uses query-string 9, which supports the patched ESM decoder.
@@ -118,6 +136,13 @@ overrides:
   mysql2: "^3.23.1"
   "nanoid@3": "^3.3.18"
   "toml@4": "^4.2.0"
+  # December 2026 advisories (Regular's deploy): keep fixes within each major.
+  seroval: "^1.6.11"
+  proxy-addr: "^2.0.8"
+  "minimatch@11": "^11.0.1"
+  isomorphic-git: "^1.38.6"
+  "cross-spawn@7": "^7.1.0"
+  "ws@8": "^8.23.0"
 
 # Cloudflare echoes targeted placement back as `{ mode: "targeted" }` without
 # `region`; 0.28.2's response schema requires it, so alchemy fails a deploy
@@ -138,3 +163,22 @@ patchedDependencies:
 allowBuilds:
   esbuild: true
   workerd: true
+
+# Regular's deploy (December 2026): advisories that cannot reach this install,
+# checked one by one. Re-check on every upstream update; drop a line once a
+# supported release fixes it.
+auditConfig:
+  ignoreGhsas:
+    # better-auth 1.6 (kept at upstream's pin; 1.7 changes its API): needs the deviceAuthorization() plugin, which OpenSEO does not use.
+    - GHSA-q84f-53jg-9ppm
+    # better-auth 1.6: needs the OAuth Proxy plugin, which OpenSEO does not use.
+    - GHSA-r4xp-prcw-77qf
+    # better-auth 1.6: needs the Magic Link plugin, which OpenSEO does not use.
+    - GHSA-965c-763c-88jm
+    # better-auth adapters: rate limits on PostgreSQL only; the Cloudflare deploy uses D1.
+    - GHSA-44jh-23m7-hpcf
+    # @hono/node-server serveStatic: Node only; the Workers deploy never runs it.
+    - GHSA-rmxm-3fg6-px4f
+    # minimatch 7-10 inside just-bash (SAM agent), off without OPENROUTER_API_KEY; fix is a major.
+    - GHSA-g3hv-75wg-m249
+    - GHSA-c859-jr93-m5j4
