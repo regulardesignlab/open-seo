@@ -227,8 +227,15 @@ function createAuth() {
     // Standalone reads every session from the database so an operator
     // password reset revokes it at once; hosted keeps the signed-cookie cache
     // (see auth-options.ts for the trade-off).
+    // Regular's deploy: a self-hosted sign-in lasts 30 days, renewed daily
+    // while in use, instead of Better Auth's default 7.
     session: standalone
-      ? { ...baseAuthConfig.session, cookieCache: { enabled: false } }
+      ? {
+          ...baseAuthConfig.session,
+          cookieCache: { enabled: false },
+          expiresIn: 60 * 60 * 24 * 30,
+          updateAge: 60 * 60 * 24,
+        }
       : baseAuthConfig.session,
     // Better Auth turns its rate limiter on only when NODE_ENV is
     // "production", which the standalone runtime does not set, so password
