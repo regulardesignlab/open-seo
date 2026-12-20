@@ -36,6 +36,18 @@ export const RANK_CHECK_DURATION_COPY =
 export const RANK_CHECK_DELAYED_ERROR =
   "Our search data provider didn't return results in time.";
 
+/** A failed run's error when DataForSEO has no Google results for the tracker's location. */
+export function rankCheckUnsupportedLocationError(locationCode: number) {
+  return `${UNSUPPORTED_LOCATION_ERROR_START} this tracker's country (location code ${locationCode}). Edit the tracker and choose another country.`;
+}
+const UNSUPPORTED_LOCATION_ERROR_START = "Google rankings aren't available for";
+
+export function isUnsupportedLocationRunError(
+  errorMessage: string | null,
+): boolean {
+  return errorMessage?.startsWith(UNSUPPORTED_LOCATION_ERROR_START) ?? false;
+}
+
 // A check's first results normally arrive within 10 minutes. With none after
 // the hour the running banner promises, it is waiting on DataForSEO's queue.
 const RANK_CHECK_DELAYED_AFTER_MS = 60 * 60_000;
@@ -209,6 +221,35 @@ export type RankTrackingSkipReason =
   | "plan_required"
   | "no_keywords"
   | "insufficient_credits";
+
+// The scheduler ticks every five minutes, and set_rank_tracker_schedule tells
+// users a check starts within about 15 minutes of its time, so a check only
+// counts as queued once that window has passed.
+const SCHEDULED_CHECK_GRACE_MS = 15 * 60_000;
+
+/** What a queued scheduled check does next, wherever one is shown. */
+export const QUEUED_CHECK_COPY =
+  "It will start on its own when we have capacity.";
+
+/**
+ * Whether a tracker's scheduled check is past its time and hasn't started,
+ * because scheduled checks are running behind. A skip reason explains a check
+ * that didn't run on its own, and a running check isn't waiting.
+ */
+export function isScheduledCheckQueued(
+  tracker: Pick<
+    RankTrackingConfig,
+    "isActive" | "scheduleInterval" | "nextCheckAt" | "lastSkipReason"
+  >,
+  checkRunning: boolean,
+  now: number,
+): boolean {
+  if (!tracker.isActive || tracker.scheduleInterval === "manual") return false;
+  if (!tracker.nextCheckAt || tracker.lastSkipReason || checkRunning) {
+    return false;
+  }
+  return Date.parse(tracker.nextCheckAt) + SCHEDULED_CHECK_GRACE_MS < now;
+}
 
 export function estimateScheduledRankCheckCredits(
   keywords: readonly string[],

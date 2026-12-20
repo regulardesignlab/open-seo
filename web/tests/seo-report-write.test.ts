@@ -222,6 +222,39 @@ it("hands back the report with the sites its results pages named", async () => {
   });
 });
 
+it.each([
+  [2826, "United Kingdom", "en", "English", "car hire"],
+  [2276, "Germany", "de", "German", "Mietwagen"],
+  [2392, "Japan", "ja", "Japanese", "レンタカー"],
+] as const)(
+  "uses the requested market %i for all five lookups",
+  async (locationCode, country, languageCode, language, keyword) => {
+    const domain = "example.com";
+    const keywords = [keyword];
+    script(
+      reply([
+        { name: "get_domain_overview", input: { domain } },
+        { name: "get_domain_keyword_suggestions", input: { domain } },
+        { name: "get_keyword_metrics", input: { keywords } },
+        { name: "research_keywords", input: { seeds: keywords } },
+        { name: "get_serp_results", input: { keywords } },
+      ]),
+      handIn(),
+    );
+    expect(await writeReport(env, domain, locationCode)).toMatchObject({
+      locationCode,
+    });
+    expect(told[0]).toContain(`Market: ${country}, ${language}`);
+    expect(told[0]).not.toContain("United States");
+    expect(lookups).toHaveLength(5);
+    for (const { payload } of lookups)
+      expect(payload).toMatchObject({
+        location_code: locationCode,
+        language_code: languageCode,
+      });
+  },
+);
+
 it("holds every lookup to the size the budget was reserved for, whatever the model asks", async () => {
   script(
     reply([
@@ -264,7 +297,11 @@ it("holds every lookup to the size the budget was reserved for, whatever the mod
       depth: 10,
       resolve_poisoned_results: true,
     });
-  expect(sent("ranked_keywords")[0]!.payload.limit).toBe(100);
+  // Organic rankings only: DataForSEO counts ads unless asked not to.
+  expect(sent("ranked_keywords")[0]!.payload).toMatchObject({
+    limit: 100,
+    item_types: ["organic"],
+  });
 });
 
 it("refuses a tool once it has had its calls, and reads no more than twelve pages", async () => {
@@ -442,11 +479,11 @@ it("passes on a listed reason for stopping, and nothing else the model says", as
     handIn({
       ...report,
       status: "blocked",
-      reason: "not_united_states",
+      reason: "outside_market",
       markdown: "",
     }),
   );
-  expect(await writeReport(env, "example.com")).toBe("not_united_states");
+  expect(await writeReport(env, "example.com")).toBe("outside_market");
   expect(failureLogged()).toMatchObject({ side: "site" });
 });
 

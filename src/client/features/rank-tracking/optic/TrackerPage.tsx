@@ -9,12 +9,16 @@ import {
 } from "@/client/components/optic";
 import { useHostedPlanGate } from "@/client/features/billing/HostedPlanGate";
 import { getStandardErrorMessage } from "@/client/lib/error-messages";
+import { useMoney } from "@/client/lib/useMoney";
 import {
   estimateRankCheckCost,
   getLatestRankResults,
   getRankPositionMatrix,
 } from "@/serverFunctions/rank-tracking";
-import { isScheduledRankTrackingInterval } from "@/shared/rank-tracking";
+import {
+  isScheduledCheckQueued,
+  isScheduledRankTrackingInterval,
+} from "@/shared/rank-tracking";
 import type {
   RankTrackingConfig,
   RankTrackingRow,
@@ -33,11 +37,7 @@ import { countMatrixRuns } from "./HistoryMatrix";
 import { KeywordHistoryDialog } from "./KeywordHistoryDialog";
 import { KeywordsPanel } from "./KeywordsPanel";
 import { KeywordDock, RefetchErrorStrip } from "./KeywordsParts";
-import {
-  FreePlanNotice,
-  RunNotice,
-  ScheduledChecksPausedNotice,
-} from "./notices";
+import { FreePlanNotice, RunNotice, ScheduledChecksNotice } from "./notices";
 import { OverviewPanel } from "./OverviewPanel";
 import { COMPARE_LABEL, type Device } from "./positions";
 import { ControlBar, OverviewSkeleton, TrackerHead } from "./TrackerChrome";
@@ -68,6 +68,7 @@ export function TrackerPage({
   search,
   onSearchChange,
   onEdit,
+  onAddLocation,
 }: {
   config: RankTrackingConfig;
   /** Every tracker in the project, for the switcher in the head. */
@@ -75,9 +76,11 @@ export function TrackerPage({
   projectId: string;
   search: RankTrackingDetailSearch;
   onSearchChange: (update: Partial<RankTrackingDetailSearch>) => void;
-  onEdit: () => void;
+  onEdit: (keywordCount: number) => void;
+  onAddLocation: (keywordCount: number) => void;
 }) {
   const planStatus = useHostedPlanGate();
+  const money = useMoney();
   const [addOpen, setAddOpen] = useState(false);
   const [historyRow, setHistoryRow] = useState<RankTrackingRow | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
@@ -124,6 +127,7 @@ export function TrackerPage({
   const isRunning =
     (latestRun?.status === "pending" || latestRun?.status === "running") &&
     !latestRun?.maybeStale;
+  const queued = isScheduledCheckQueued(config, isRunning, Date.now());
   const { startCheck, isBusy, isPending } = useRankCheckTrigger({
     configId: config.id,
     isRunning,
@@ -161,6 +165,7 @@ export function TrackerPage({
     exportRankTracking({
       format,
       rows,
+      money,
       showDesktop: device === "desktop",
       showMobile: device === "mobile",
       domain: config.domain,
@@ -191,7 +196,9 @@ export function TrackerPage({
             config={config}
             configs={configs}
             projectId={projectId}
-            onEdit={onEdit}
+            search={search}
+            onEdit={() => onEdit(trackedKeywordCount)}
+            onAddLocation={() => onAddLocation(trackedKeywordCount)}
             // An empty tracker's table offers the same action as its primary.
             onAdd={
               status === "ready" && allRows.length === 0
@@ -219,6 +226,7 @@ export function TrackerPage({
             }
             run={latestRun}
             isRunning={isRunning}
+            queued={queued}
             lastCheckedAt={run?.lastCheckedAt ?? null}
             loading={status !== "ready"}
             canCheck={canCheck}
@@ -245,10 +253,11 @@ export function TrackerPage({
       >
         <RunNotice run={latestRun} />
         {planStatus === "free" ? <FreePlanNotice /> : null}
-        <ScheduledChecksPausedNotice
+        <ScheduledChecksNotice
           hasScheduledCheck={isScheduledRankTrackingInterval(
             config.scheduleInterval,
           )}
+          queued={queued ? 1 : 0}
         />
 
         {status === "error" ? (
@@ -292,6 +301,7 @@ export function TrackerPage({
                 since={since}
                 costUsd={costEstimate?.costUsd}
                 hasHistory={historyAvailable}
+                queued={queued}
                 onOpenKeyword={setHistoryRow}
               />
             ) : null}

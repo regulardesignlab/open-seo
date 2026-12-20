@@ -2,11 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getSerpResultsTool } from "./get-serp-results";
 import { makeToolContext, textContent } from "./tool-test-support";
 import { serpSchema } from "@/shared/mcp-contracts";
+import { AppError } from "@/server/lib/errors";
 import type * as r2CacheModule from "@/server/lib/r2-cache";
 
 const mocks = vi.hoisted(() => ({
   createDataforseoClient: vi.fn(),
   fetchSerpTaskResult: vi.fn(),
+  fetchCloroLiveSerpsBatch: vi.fn(),
+  chooseSerpProvider: vi.fn<() => Promise<"dataforseo" | "cloro">>(),
   getAccessibleProject: vi.fn(),
   cache: new Map<string, unknown>(),
 }));
@@ -24,6 +27,12 @@ vi.mock("@/server/lib/dataforseo", () => ({
   createDataforseoClient: mocks.createDataforseoClient,
   fetchSerpTaskResult: mocks.fetchSerpTaskResult,
   SERP_ANALYSIS_DEPTH: 10,
+}));
+vi.mock("@/server/lib/cloro/metered", () => ({
+  fetchCloroLiveSerpsBatch: mocks.fetchCloroLiveSerpsBatch,
+}));
+vi.mock("@/server/lib/serp-provider", () => ({
+  chooseSerpProvider: mocks.chooseSerpProvider,
 }));
 vi.mock("@/server/features/projects/services/ProjectService", () => ({
   ProjectService: {
@@ -74,6 +83,7 @@ function itemsOf(result: { structuredContent?: unknown }) {
 describe("get_serp_results", () => {
   beforeEach(() => {
     mocks.cache.clear();
+    mocks.chooseSerpProvider.mockResolvedValue("dataforseo");
     mocks.getAccessibleProject.mockResolvedValue({
       id: "project_1",
       locationCode: 2840,
@@ -88,7 +98,7 @@ describe("get_serp_results", () => {
   it("returns the page in order, with each organic row's position", async () => {
     mockSearch(
       completed(
-        { type: "people_also_ask", rank_absolute: 1 },
+        { type: "featured_snippet", domain: "s.com" },
         organic(1, "a.com"),
         organic(2, "b.com"),
       ),
@@ -103,10 +113,62 @@ describe("get_serp_results", () => {
         domain,
       ]),
     ).toEqual([
-      ["people_also_ask", null, null],
+      ["featured_snippet", null, "s.com"],
       ["organic", 1, "a.com"],
       ["organic", 2, "b.com"],
     ]);
+  });
+
+  it("returns each People Also Ask question, with its answer when Google shows one", async () => {
+    mockSearch(
+      completed({
+        type: "people_also_ask",
+        items: [
+          {
+            title: "Czy ekogroszek będzie droższy?",
+            expanded_element: [
+              {
+                type: "people_also_ask_expanded_element",
+                url: "https://a.pl/ceny",
+                domain: "a.pl",
+                description: "Ceny rosną.",
+              },
+            ],
+          },
+          {
+            title: "Jaka jest cena tony węgla?",
+            expanded_element: [
+              {
+                type: "people_also_ask_ai_overview_expanded_element",
+                items: null,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const result = await getSerpResultsTool.handler(args, toolContext);
+
+    expect(itemsOf(result)).toEqual([
+      {
+        type: "people_also_ask",
+        position: null,
+        title: "Czy ekogroszek będzie droższy?",
+        url: "https://a.pl/ceny",
+        domain: "a.pl",
+        description: "Ceny rosną.",
+      },
+      {
+        type: "people_also_ask",
+        position: null,
+        title: "Jaka jest cena tony węgla?",
+        url: null,
+        domain: null,
+        description: null,
+      },
+    ]);
+    expect(textContent(result)).toContain("Jaka jest cena tony węgla?");
   });
 
   it("searches to the requested depth", async () => {
@@ -139,6 +201,27 @@ describe("get_serp_results", () => {
 
     expect(textContent(repeat)).toContain("still running");
     expect(mocks.fetchSerpTaskResult).toHaveBeenCalledTimes(polls + 1);
+  });
+
+  it("keeps the paid search after a failed poll without logging its task or response", async () => {
+    const log = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { post } = mockSearch(completed(organic(1, "a.com")));
+    const request = { ...args, finalUrls: true };
+    await getSerpResultsTool.handler(request, toolContext);
+    mocks.fetchSerpTaskResult.mockRejectedValueOnce(
+      new AppError("DATAFORSEO_AUTH_FAILED", "provider diagnostic", {
+        responseBody: "private query",
+      }),
+    );
+
+    const waiting = await getSerpResultsTool.handler(request, toolContext);
+    expect(textContent(waiting)).toContain("2-3 minutes");
+    expect(log.mock.calls).toEqual([
+      ["serp-reads.poll failed", "DATAFORSEO_AUTH_FAILED"],
+    ]);
+    const result = await getSerpResultsTool.handler(request, toolContext);
+    expect(itemsOf(result)).toHaveLength(1);
+    expect(post).toHaveBeenCalledOnce();
   });
 
   it("posts a mobile SERP separately from a desktop one", async () => {
@@ -215,5 +298,47 @@ describe("get_serp_results", () => {
     await getSerpResultsTool.handler(args, toolContext);
 
     expect(post).toHaveBeenCalledTimes(3);
+  });
+
+  it("fetches Cloro live SERPs synchronously, caches results for free repeats, and keeps finalUrls on DataForSEO", async () => {
+    mocks.chooseSerpProvider.mockResolvedValue("cloro");
+    mocks.fetchCloroLiveSerpsBatch.mockResolvedValue([
+      { status: "fulfilled", value: [organic(1, "cloro-hit.com")] },
+    ]);
+
+    const first = await getSerpResultsTool.handler(args, toolContext);
+    expect(itemsOf(first)).toMatchObject([
+      { type: "organic", position: 1, domain: "cloro-hit.com" },
+    ]);
+    expect(mocks.fetchCloroLiveSerpsBatch).toHaveBeenCalledTimes(1);
+
+    // Repeat is answered from the R2 cache with no second provider call.
+    const repeat = await getSerpResultsTool.handler(args, toolContext);
+    expect(mocks.fetchCloroLiveSerpsBatch).toHaveBeenCalledTimes(1);
+    expect(itemsOf(repeat)).toMatchObject([
+      { type: "organic", position: 1, domain: "cloro-hit.com" },
+    ]);
+
+    // finalUrls stays on DataForSEO even when Cloro is selected.
+    const { post } = mockSearch(completed(organic(1, "a.com")));
+    await getSerpResultsTool.handler({ ...args, finalUrls: true }, toolContext);
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({ finalUrls: true }),
+    );
+  });
+
+  it("collects a pending DataForSEO receipt even if traffic flips to Cloro", async () => {
+    vi.useFakeTimers();
+    const { search } = mockSearch(pending);
+    await untilAnswered(getSerpResultsTool.handler(args, toolContext));
+
+    mocks.chooseSerpProvider.mockResolvedValue("cloro");
+    search.outcome = completed(organic(1, "dfs-hit.com"));
+
+    const collected = await getSerpResultsTool.handler(args, toolContext);
+    expect(mocks.fetchCloroLiveSerpsBatch).not.toHaveBeenCalled();
+    expect(itemsOf(collected)).toMatchObject([
+      { type: "organic", position: 1, domain: "dfs-hit.com" },
+    ]);
   });
 });

@@ -1,3 +1,5 @@
+import { queryClient as appQueryClient } from "@/client/tanstack-db/queryClient";
+import { rankConfigsQueryOptions } from "@/client/features/rank-tracking/queries";
 import { useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,7 +15,6 @@ import {
   Spinner,
 } from "@/client/components/optic";
 import { getStandardErrorMessage } from "@/client/lib/error-messages";
-import { getRankTrackingConfigs } from "@/serverFunctions/rank-tracking";
 import {
   TrackerHeadShell,
   TrackerLoading,
@@ -26,6 +27,11 @@ export const Route = createFileRoute(
   "/_app/p/$projectId/rank-tracking/$configId",
 )({
   validateSearch: rankTrackingDetailSearchSchema,
+  loader: ({ params }) => {
+    void appQueryClient.prefetchQuery(
+      rankConfigsQueryOptions(params.projectId),
+    );
+  },
   component: RankTrackingConfigRoute,
 });
 
@@ -34,12 +40,12 @@ function RankTrackingConfigRoute() {
   const navigate = useNavigate();
   const search = Route.useSearch();
   const queryClient = useQueryClient();
-  const [showSettings, setShowSettings] = useState(false);
+  const [settingsKeywords, setSettingsKeywords] = useState<number | null>(null);
+  const [addLocationKeywords, setAddLocationKeywords] = useState<number | null>(
+    null,
+  );
 
-  const configsQuery = useQuery({
-    queryKey: ["rankTrackingConfigs", projectId],
-    queryFn: () => getRankTrackingConfigs({ data: { projectId } }),
-  });
+  const configsQuery = useQuery(rankConfigsQueryOptions(projectId));
   const configs = configsQuery.data;
   const config = configs?.find((c) => c.id === configId) ?? null;
 
@@ -121,16 +127,49 @@ function RankTrackingConfigRoute() {
             replace: true,
           });
         }}
-        onEdit={() => setShowSettings(true)}
+        onEdit={(keywordCount) => setSettingsKeywords(keywordCount)}
+        onAddLocation={(keywordCount) => setAddLocationKeywords(keywordCount)}
       />
-      {showSettings ? (
+      {settingsKeywords !== null ? (
         <TrackerFormDialog
           projectId={projectId}
           existingConfig={config}
-          onClose={() => setShowSettings(false)}
+          onClose={() => setSettingsKeywords(null)}
+          onAddLocation={() => {
+            const count = settingsKeywords;
+            setSettingsKeywords(null);
+            setAddLocationKeywords(count);
+          }}
           onSaved={() => {
-            setShowSettings(false);
+            setSettingsKeywords(null);
             invalidateConfigs();
+          }}
+        />
+      ) : null}
+      {addLocationKeywords !== null ? (
+        <TrackerFormDialog
+          projectId={projectId}
+          addLocationFrom={{ config, keywordCount: addLocationKeywords }}
+          onClose={() => setAddLocationKeywords(null)}
+          onConfigCreated={invalidateConfigs}
+          onSaved={(createdConfigId) => {
+            setAddLocationKeywords(null);
+            invalidateConfigs();
+            if (createdConfigId) {
+              for (const key of [
+                "rankTrackingResults",
+                "rankTrackingCostEstimate",
+                "rankTrackingLatestRun",
+              ]) {
+                void queryClient.invalidateQueries({
+                  queryKey: [key, projectId, createdConfigId],
+                });
+              }
+              void navigate({
+                to: "/p/$projectId/rank-tracking/$configId",
+                params: { projectId, configId: createdConfigId },
+              });
+            }
           }}
         />
       ) : null}
